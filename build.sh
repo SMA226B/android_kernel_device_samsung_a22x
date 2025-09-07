@@ -53,23 +53,12 @@ check_tools() {
 # Function to check for Telegram credentials
 check_telegram_credentials() {
     if [[ -z "${CHAT_ID}" || -z "${BOT_TOKEN}" ]]; then
-        if [[ -f "${SRC}/bot.txt" ]]; then
-            log "$yellow Using Telegram credentials from bot.txt $nocol"
-            CHAT_ID=$(grep 'CHAT_ID' "${SRC}/bot.txt" | cut -d '=' -f2)
-            BOT_TOKEN=$(grep 'BOT_TOKEN' "${SRC}/bot.txt" | cut -d '=' -f2)
-
-            # Check if credentials are still empty
-            if [[ -z "${CHAT_ID}" || -z "${BOT_TOKEN}" ]]; then
-                prompt_for_telegram_credentials
-            fi
-        else
-            log "$red CHAT_ID and BOT_TOKEN are not set and bot.txt is missing. $nocol"
-            prompt_for_telegram_credentials
-        fi
+        log "$red CHAT_ID and BOT_TOKEN are not set. Aborting... $nocol"
+        exit 1
     else
         log "$green Telegram credentials found in environment variables. $nocol"
     fi
-}
+}           
 
 # Function to set up toolchain
 set_toolchain() {
