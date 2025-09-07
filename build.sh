@@ -53,8 +53,8 @@ check_tools() {
 # Function to check for Telegram credentials
 check_telegram_credentials() {
     if [[ -z "${CHAT_ID}" || -z "${BOT_TOKEN}" ]]; then
-        if [[ -f "${SRC}/SEND_TO_TG.txt" ]]; then
-            log "$yellow Using Telegram credentials from SEND_TO_TG.txt $nocol"
+        if [[ -f "${SRC}/bot.txt" ]]; then
+            log "$yellow Using Telegram credentials from bot.txt $nocol"
             CHAT_ID=$(grep 'CHAT_ID' "${SRC}/bot.txt" | cut -d '=' -f2)
             BOT_TOKEN=$(grep 'BOT_TOKEN' "${SRC}/bot.txt" | cut -d '=' -f2)
 
