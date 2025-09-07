@@ -7,13 +7,11 @@ set -e
 
 # Define global variables
 SRC="$(pwd)"
-KBUILD_BUILD_USER="Itachi"
-KBUILD_BUILD_HOST="Konoha"
+KBUILD_BUILD_USER="azure"
+KBUILD_BUILD_HOST="naifiprjkt"
 ANYKERNEL3_DIR=AK
-FINAL_KERNEL_ZIP=""
-BUILD_START=""
 DEVICE=A225G
-VERSION=$(git rev-parse --abbrev-ref HEAD)  # Get the current branch name
+VERSION=$(git rev-parse --abbrev-ref HEAD)
 KERNEL_DEFCONFIG=a22x_defconfig
 LOG_FILE="${SRC}/build.log"
 COMPILATION_LOG="${SRC}/compilation.log"
@@ -55,28 +53,17 @@ check_tools() {
 # Function to check for Telegram credentials
 check_telegram_credentials() {
     if [[ -z "${CHAT_ID}" || -z "${BOT_TOKEN}" ]]; then
-        if [[ -f "${SRC}/SEND_TO_TG.txt" ]]; then
-            log "$yellow Using Telegram credentials from SEND_TO_TG.txt $nocol"
-            CHAT_ID=$(grep 'CHAT_ID' "${SRC}/SEND_TO_TG.txt" | cut -d '=' -f2)
-            BOT_TOKEN=$(grep 'BOT_TOKEN' "${SRC}/SEND_TO_TG.txt" | cut -d '=' -f2)
-
-            # Check if credentials are still empty
-            if [[ -z "${CHAT_ID}" || -z "${BOT_TOKEN}" ]]; then
-                prompt_for_telegram_credentials
-            fi
-        else
-            log "$red CHAT_ID and BOT_TOKEN are not set and SEND_TO_TG.txt is missing. $nocol"
-            prompt_for_telegram_credentials
-        fi
+        log "$red CHAT_ID and BOT_TOKEN are not set. Aborting... $nocol"
+        exit 1
     else
         log "$green Telegram credentials found in environment variables. $nocol"
     fi
-}
+}           
 
 # Function to set up toolchain
 set_toolchain() {
     # Toolchain directory
-    TOOLCHAIN_DIR="/home/itachi/toolchain"
+    TOOLCHAIN_DIR="$(pwd)/toolchain"
 
     # Check if toolchain exists, if not clone it
     if [ ! -d "${TOOLCHAIN_DIR}" ]; then
@@ -137,7 +124,7 @@ zip_kernel_files() {
     log "$blue **** Verifying AnyKernel3 Directory **** $nocol"
 
     if [ ! -d "$SRC/AK" ]; then
-        git clone --depth=1 https://github.com/neel0210/AnyKernel3.git -b A22 AK
+        git clone --depth=1 https://github.com/makruf1954/AnyKernel3.git -b a22x AK
     else
         log "$blue AnyKernel3 (AK) already present! $nocol"
     fi
@@ -148,7 +135,7 @@ zip_kernel_files() {
     log "          Time to zip up!          "
     log "*********************************************** $nocol"
     
-    FINAL_KERNEL_ZIP="KKRT-${VERSION}-${DEVICE}-$(date +"%F_%H%M%S").zip"
+    FINAL_KERNEL_ZIP="$(DEVICE)-$(date +"%F_%H%M%S").zip"
     cd "$ANYKERNEL3_DIR/" || exit
     zip -r9 "../$FINAL_KERNEL_ZIP" * -x README "$FINAL_KERNEL_ZIP"
 }
