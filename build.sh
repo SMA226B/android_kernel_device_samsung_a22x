@@ -1,218 +1,229 @@
-#!/bin/bash
+#!/bin/sh
 
-# Script version
-SCRIPT_VERSION="1.2"
+# Kernel Build Script by Mahiroo & improve zero
 
-set -e
+trap 'echo -e "\n\033[91m[!] Build dibatalkan.\033[0m"; [ -n "$BOT_TOKEN" ] && [ -n "$CHAT_ID" ] && tg_channelcast " <b>Build dibatalkan!</b>"; cleanup_files; exit 1' INT
+exec > >(tee -a build.log) 2>&1
 
-# Define global variables
-SRC="$(pwd)"
-KBUILD_BUILD_USER="Itachi"
-KBUILD_BUILD_HOST="Konoha"
-ANYKERNEL3_DIR=AK
-FINAL_KERNEL_ZIP=""
-BUILD_START=""
-DEVICE=A225G
-VERSION=$(git rev-parse --abbrev-ref HEAD)  # Get the current branch name
-KERNEL_DEFCONFIG=a22x_defconfig
-LOG_FILE="${SRC}/build.log"
-COMPILATION_LOG="${SRC}/compilation.log"
-KERNEL_DIR=$(pwd)
+# ============================
+# Setup
+# ============================
+PHONE="a22x"
+DEFCONFIG="a22x_defconfig"
+ZIPNAME="A22-$(date '+%Y%m%d-%H%M').zip"
+KSU="$(pwd)/KernelSU-Next"
+COMPILERDIR="$(pwd)/zyc-clang"
+export KBUILD_BUILD_USER="zero"
+export KBUILD_BUILD_HOST="naifiprjkt"
 
-# Define architecture
-ARCH=arm64
-ANDROID_MAJOR_VERSION=r
+# ============================
+# Variabel
+# ============================
+DATE="$(date '+%Y-%m-%d %H:%M:%S')"
+kernel="out/arch/arm64/boot/Image.gz"
+dtb="out/arch/arm64/boot/dtb.img"
+dtbo="out/arch/arm64/boot/dtbo.img"
 
-# Remove old kernel zip files
-rm -rf *.zip
-rm -rf AK/Image
-rm -rf AK/*.zip
+# ============================
+# Warna output
+# ============================
+cyan="\033[96m"
+green="\033[92m"
+red="\033[91m"
+reset="\033[0m"
 
-# Color definitions
-red='\033[0;31m'
-green='\033[0;32m'
-yellow='\033[0;33m'
-blue='\033[0;34m'
-cyan='\033[0;36m'
-nocol='\033[0m'
-
-# Function to log messages
-log() {
-    echo -e "$1" | tee -a "$LOG_FILE"
+function add_ksu() {
+     if [ -d $KSU ]; then
+         echo -e "$green[!] KernelSU is ready...${reset}"
+     else
+         echo -e "$red[!] KernelSU Dir Not Found!!!${reset}"
+         echo -e "$green[+] Wait.. Cloning KernelSU...${reset}"
+         curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh" | bash -
+     fi
 }
 
-# Function to check required tools
-check_tools() {
+function check_bot() {
+    if [[ -z "${CHAT_ID}" || -z "${BOT_TOKEN}" ]]; then
+        echo -e "$red CHAT_ID and BOT_TOKEN are not set. Aborting... $reset"
+        exit 1
+    else
+        echo -e "$green Telegram credentials found. $reset"
+    fi
+}
+
+function check_tools() {
     local tools=("git" "curl" "wget" "make" "zip")
     for tool in "${tools[@]}"; do
         if ! command -v "$tool" &> /dev/null; then
-            log "$red Tool $tool is required but not installed. Aborting... $nocol"
+            echo -e "$red Tool $tool is required but not installed. Aborting... $reset"
             exit 1
         fi
     done
 }
 
-# Function to check for Telegram credentials
-check_telegram_credentials() {
-    if [[ -z "${CHAT_ID}" || -z "${BOT_TOKEN}" ]]; then
-        if [[ -f "${SRC}/SEND_TO_TG.txt" ]]; then
-            log "$yellow Using Telegram credentials from SEND_TO_TG.txt $nocol"
-            CHAT_ID=$(grep 'CHAT_ID' "${SRC}/SEND_TO_TG.txt" | cut -d '=' -f2)
-            BOT_TOKEN=$(grep 'BOT_TOKEN' "${SRC}/SEND_TO_TG.txt" | cut -d '=' -f2)
+function install_dependencies() {
+    echo -e "${cyan}==> Instalasi dependensi...${reset}"
+    sudo apt update
+    sudo apt install -y bc cpio flex bison aptitude git python-is-python3 tar aria2 perl wget curl lz4 libssl-dev device-tree-compiler zstd
+}
 
-            # Check if credentials are still empty
-            if [[ -z "${CHAT_ID}" || -z "${BOT_TOKEN}" ]]; then
-                prompt_for_telegram_credentials
-            fi
-        else
-            log "$red CHAT_ID and BOT_TOKEN are not set and SEND_TO_TG.txt is missing. $nocol"
-            prompt_for_telegram_credentials
-        fi
+function setup_clang() {
+    if [ -d $COMPILERDIR ]; then
+        echo -e "$green[!] Lets's Build UwU...${reset}"
     else
-        log "$green Telegram credentials found in environment variables. $nocol"
+        echo -e "$red[!] clang Dir Not Found!!!${reset}"
+        echo -e "$green[+] Wait.. Cloning clang...${reset}"
+        wget "$(curl -s https://raw.githubusercontent.com/ZyCromerZ/Clang/main/Clang-main-link.txt)" -O "zyc-clang.tar.gz"
+        rm -rf $COMPILERDIR 
+        mkdir $COMPILERDIR 
+        tar -xvf zyc-clang.tar.gz -C $COMPILERDIR
+        rm -rf zyc-clang.tar.gz
+        echo -e "$green[!] Lets's Build UwU...${reset}"
     fi
 }
 
-# Function to set up toolchain
-set_toolchain() {
-    # Toolchain directory
-    TOOLCHAIN_DIR="/home/itachi/toolchain"
-
-    # Check if toolchain exists, if not clone it
-    if [ ! -d "${TOOLCHAIN_DIR}" ]; then
-        log "Toolchain not found in ${TOOLCHAIN_DIR}, cloning..."
-        git clone --depth=1 https://gitlab.com/neel0210/toolchain.git "${TOOLCHAIN_DIR}"
-    else
-        log "Toolchain found at ${TOOLCHAIN_DIR}"
-    fi
-
-    # Set GCC, Clang, and Clang Triple paths
-    GCC64_PATH="${TOOLCHAIN_DIR}/gcc/linux-x86/aarch64/aarch64-linux-android-4.9/bin/aarch64-linux-android-"
-    CLANG_PATH="${TOOLCHAIN_DIR}/clang/host/linux-x86/clang-r383902/bin/clang"
-    CLANG_TRIPLE_PATH="${TOOLCHAIN_DIR}/clang/host/linux-x86/clang-r383902/bin/aarch64-linux-gnu-"
-}
-
-# Function to perform clean build
-perform_clean_build() {
-    log "$blue Performing clean build... $nocol"
-    make clean
-    rm -rf *.log
-}
-
-# Function to build the kernel
-build_kernel() {
-    log "$blue **** Kernel defconfig is set to $KERNEL_DEFCONFIG **** $nocol"
-    log "$blue ***********************************************"
-    log "          BUILDING KAKAROT KERNEL          "
-    log "*********************************************** $nocol"
-    
-    # Set the defconfig
-    make O=out ARCH="$ARCH" "$KERNEL_DEFCONFIG"
-    if ! make -j$(nproc --all) O=out \
-        ARCH="$ARCH" \
-        CC="$CLANG_PATH" \
-        CLANG_TRIPLE="$CLANG_TRIPLE_PATH" \
-        CROSS_COMPILE="$GCC64_PATH" \
-        CONFIG_NO_ERROR_ON_MISMATCH=y; then
-        log "$red Build failed! Sending logs... $nocol"
-        send_logs_and_exit
-    fi
-}
-
-# Function to send logs to Telegram and exit
-send_logs_and_exit() {
-    local caption=$(printf "<b>Branch Name:</b> %s\n<b>Last commit:</b> %s" "$(sanitize_for_telegram "$(git rev-parse --abbrev-ref HEAD)")" "$(sanitize_for_telegram "$(git log -1 --format=%B)")")
-    curl -F "document=@$COMPILATION_LOG" --form-string "caption=${caption}" "https://api.telegram.org/bot${BOT_TOKEN}/sendDocument?chat_id=${CHAT_ID}&parse_mode=HTML"
-    exit 1
-}
-
-# Function to sanitize text for Telegram
-sanitize_for_telegram() {
-    local input="$1"
-    echo "$input" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
-}
-
-# Function to zip kernel files
-zip_kernel_files() {
-    log "$blue **** Verifying AnyKernel3 Directory **** $nocol"
-
-    if [ ! -d "$SRC/AK" ]; then
-        git clone --depth=1 https://github.com/neel0210/AnyKernel3.git -b A22 AK
-    else
-        log "$blue AnyKernel3 (AK) already present! $nocol"
-    fi
-
-    cp "$SRC/out/arch/arm64/boot/Image.gz" "$ANYKERNEL3_DIR/"
-    
-    log "$cyan ***********************************************"
-    log "          Time to zip up!          "
-    log "*********************************************** $nocol"
-    
-    FINAL_KERNEL_ZIP="KKRT-${VERSION}-${DEVICE}-$(date +"%F_%H%M%S").zip"
-    cd "$ANYKERNEL3_DIR/" || exit
-    zip -r9 "../$FINAL_KERNEL_ZIP" * -x README "$FINAL_KERNEL_ZIP"
-}
-
-# Function to upload kernel to Telegram
-upload_kernel_to_telegram() {
-    log "$red ***********************************************"
-    log "         Uploading to telegram         "
-    log "*********************************************** $nocol"
-
-    # Change to Kernel source directory for accurate commit info
-
-    # Create the caption text
-    cd "$KERNEL_DIR" || exit 1
-    caption=$(printf "<b>Branch Name:</b> %s\n<b>Last commit:</b> %s" "$(sanitize_for_telegram "$(git rev-parse --abbrev-ref HEAD)")" "$(sanitize_for_telegram "$(git log -1 --format=%B)")")
-    cd "$SRC" || exit 1
-
-    # Change to source directory where ZIP files are located
-    cd "$SRC" || exit 1
-
-    # Upload Time!!
-    for i in *.zip; do
-        if [ ! -f "$i" ]; then
-            log "$red File $i does not exist! Skipping upload. $nocol"
-            continue
-        fi
-        
-        # Use -s for silent mode and -S to show errors if they occur
-        response=$(curl -s -S -F "document=@$i" --form-string "caption=${caption}" "https://api.telegram.org/bot${BOT_TOKEN}/sendDocument?chat_id=${CHAT_ID}&parse_mode=HTML")
-
-        # Log the response if necessary
-        log "$green Response from Telegram: $response $nocol"
+function tg_channelcast() {
+    local msg=""
+    for POST in "$@"; do
+        msg+="${POST}"$'\n'
     done
-    
-    # Upload log file with branch name and last commit
-    if [ -f "$COMPILATION_LOG" ]; then
-        response=$(curl -s -S -F "document=@$COMPILATION_LOG" --form-string "caption=${caption}" "https://api.telegram.org/bot${BOT_TOKEN}/sendDocument?chat_id=${CHAT_ID}&parse_mode=HTML")
-        log "$green Response from Telegram: $response $nocol"
+    curl -s -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendMessage" \
+        -d chat_id="${CHAT_ID}" \
+        -d disable_web_page_preview=true \
+        -d parse_mode=HTML \
+        -d text="${msg}"
+}
+
+function send_error_log() {
+    BUILD_END=$(date +"%s")
+    DIFF=$((BUILD_END - BUILD_START))
+
+    tg_channelcast \
+        " <b>Build Error untuk $PHONE!</b>" \
+        " <b>Durasi:</b> <code>$((DIFF / 60)) menit $((DIFF % 60)) detik</code>" \
+        " <b>Log file dikirim untuk debugging</b>"
+
+    curl -s -F "chat_id=${CHAT_ID}" \
+         -F "document=@log.txt" \
+         -F "caption=Error Build untuk $PHONE - $(date '+%Y-%m-%d %H:%M:%S')" \
+         "https://api.telegram.org/bot${BOT_TOKEN}/sendDocument" > /dev/null
+}
+
+function upload_success_zip() {
+    # Ambil kernel version
+    if [ -f "$kernel" ]; then
+        KERNEL_VER=$(gzip -dc "$kernel" | strings | grep -m1 "Linux version")
     else
-        log "$red Compilation log file does not exist! Skipping upload. $nocol"
+        KERNEL_VER="Unknown"
     fi
+
+    # Caption untuk sukses upload
+    CAPTION="*A22-$DATE*
+\`\`\`
+LocalVersion :
+$KERNEL_VER
+\`\`\`
+*Flash via Recovery*"
+
+    # Upload ZIP
+    curl -s -F "document=@$ZIPNAME" \
+         -F "chat_id=$CHAT_ID" \
+         -F "caption=$CAPTION" \
+         -F "parse_mode=Markdown" \
+         "https://api.telegram.org/bot$BOT_TOKEN/sendDocument" > /dev/null
+
+    BUILD_END=$(date +"%s")
+    DIFF=$((BUILD_END - BUILD_START))
+
+    tg_channelcast \
+        " <b>Build Sukses!</b>" \
+        " <b>Device:</b> <code>$PHONE</code>" \
+        " <b>ZIP:</b> <code>$ZIPNAME</code>" \
+        " <b>Durasi:</b> <code>$((DIFF / 60)) menit $((DIFF % 60)) detik</code>"
 }
 
-# Function to clean up
-clean_up() {
-    log "$cyan ***********************************************"
-    log "          All done !!!         "
-    log "*********************************************** $nocol"
-    rm -rf "$ANYKERNEL3_DIR"
+function clean() {
+    echo -e "${red}[!] Clean...${reset}"
+    rm -rf log.txt full-build.log out/full_defconfig "$ZIPNAME"
 }
 
-# Main script execution
-check_tools
-check_telegram_credentials
-set_toolchain
+function cleanup_files() {
+    echo -e "${red}[!] Cleanup akhir...${reset}"
+    [ -f "$ZIPNAME" ] && rm -f "$ZIPNAME"
+    [ -f log.txt ] && rm -f log.txt
+    [ -f full-build.log ] && rm -f full-build.log
+    [ -f out/full_defconfig ] && rm -f out/full_defconfig
+}
+
+function build_kernel() {
+    export PATH="$COMPILERDIR/bin:$PATH"
+
+    echo -e "${green}==================================\033[0m"
+    echo -e "${green}= [!] START BUILD ${DEFCONFIG}\033[0m"
+    echo -e "${green}==================================\033[0m"
+
+    # Make defconfig
+    make -j$(nproc --all) O=out ARCH=arm64 ${DEFCONFIG}
+    if [ $? -ne 0 ]; then
+        echo -e "$red [!] DEFCONFIG FAILED ${reset}"
+        return 1
+    fi
+
+    # Build kernel 
+    make -j$(nproc --all) \
+        O=out \
+        ARCH=arm64 \
+        LLVM=1 \
+        LLVM_IAS=1 \
+        AR=llvm-ar \
+        NM=llvm-nm \
+        LD=ld.lld \
+        OBJCOPY=llvm-objcopy \
+        OBJDUMP=llvm-objdump \
+        STRIP=llvm-strip \
+        CC=clang \
+        DTC_EXT=dtc \
+        CROSS_COMPILE=aarch64-linux-gnu- \
+        CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+        >full-build.log 2>&1
+
+    # Check for errors
+    grep -Ei "(error|warning)" full-build.log > log.txt
+
+    if grep -q "error:" full-build.log || [ ! -f "$kernel" ]; then
+        echo -e "${red}[!] Build gagal${reset}"
+        send_error_log
+        cleanup_files
+        return 1
+    fi
+
+    echo -e "${green}[+] Build sukses! Packing ZIP...${reset}"
+
+    # Pack ZIP
+    [ ! -d AnyKernel3 ] && git clone -q https://github.com/makruf1954/AnyKernel3.git -b a22x
+    cp -f "$kernel" "$dtb" AnyKernel3/
+    [ -f "$dtbo" ] && cp -f "$dtbo" AnyKernel3/
+    cd AnyKernel3 || return 1
+    zip -r9 "../$ZIPNAME" * -x .git README.md *placeholder
+    cd .. && rm -rf AnyKernel3
+
+    # Save defconfig
+    make O=out ARCH=arm64 savedefconfig
+    mv out/defconfig out/full_defconfig
+
+    # Upload and notify
+    upload_success_zip
+    cleanup_files
+}
+
+# ============================
+# Main Execution
+# ============================
 BUILD_START=$(date +"%s")
-perform_clean_build
+add_ksu
+check_bot
+check_tools
+install_dependencies
+clean
+setup_clang
 build_kernel
-zip_kernel_files
-
-BUILD_END=$(date +"%s")
-DIFF=$(($BUILD_END - $BUILD_START))
-log "$yellow Build completed in $(($DIFF / 60)) minute(s) and $(($DIFF % 60)) seconds. $nocol"
-
-upload_kernel_to_telegram
-clean_up
-
