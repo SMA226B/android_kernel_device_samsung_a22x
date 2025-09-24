@@ -35,11 +35,20 @@ reset="\033[0m"
 function add_ksu() {
      if [ -d $KSU ]; then
          echo -e "$green[!] KernelSU is ready...${reset}"
-     else 
+     else
          echo -e "$red[!] KernelSU Dir Not Found!!!${reset}"
          echo -e "$green[+] Wait.. Cloning KernelSU...${reset}"
          curl -LSs "https://raw.githubusercontent.com/KernelSU-Next/KernelSU-Next/next/kernel/setup.sh" | bash -
      fi
+}
+
+function check_bot() {
+    if [[ -z "${CHAT_ID}" || -z "${BOT_TOKEN}" ]]; then
+        log "$red CHAT_ID and BOT_TOKEN are not set. Aborting... $nocol"
+        exit 1
+    else
+        log "$green Telegram credentials found. $nocol"
+    fi
 }
 
 function check_tools() {
@@ -88,12 +97,12 @@ function tg_channelcast() {
 function send_error_log() {
     BUILD_END=$(date +"%s")
     DIFF=$((BUILD_END - BUILD_START))
-    
+
     tg_channelcast \
         " <b>Build Error untuk $PHONE!</b>" \
         " <b>Durasi:</b> <code>$((DIFF / 60)) menit $((DIFF % 60)) detik</code>" \
         " <b>Log file dikirim untuk debugging</b>"
-    
+
     curl -s -F "chat_id=${CHAT_ID}" \
          -F "document=@log.txt" \
          -F "caption=Error Build untuk $PHONE - $(date '+%Y-%m-%d %H:%M:%S')" \
@@ -122,10 +131,10 @@ $KERNEL_VER
          -F "caption=$CAPTION" \
          -F "parse_mode=Markdown" \
          "https://api.telegram.org/bot$BOT_TOKEN/sendDocument" > /dev/null
-    
+
     BUILD_END=$(date +"%s")
     DIFF=$((BUILD_END - BUILD_START))
-    
+
     tg_channelcast \
         " <b>Build Sukses!</b>" \
         " <b>Device:</b> <code>$PHONE</code>" \
@@ -148,11 +157,11 @@ function cleanup_files() {
 
 function build_kernel() {
     export PATH="$COMPILERDIR/bin:$PATH"
-    
+
     echo -e "${green}==================================\033[0m"
     echo -e "${green}= [!] START BUILD ${DEFCONFIG}\033[0m"
     echo -e "${green}==================================\033[0m"
-    
+
     # Make defconfig
     make -j$(nproc --all) O=out ARCH=arm64 ${DEFCONFIG}
     if [ $? -ne 0 ]; then
@@ -178,9 +187,9 @@ function build_kernel() {
         CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
         >full-build.log 2>&1
 
-    # Check for errors  
-    grep -Ei "(error|warning)" full-build.log > log.txt   
-    
+    # Check for errors
+    grep -Ei "(error|warning)" full-build.log > log.txt
+
     if grep -q "error:" full-build.log || [ ! -f "$kernel" ]; then
         echo -e "${red}[!] Build gagal${reset}"
         send_error_log
@@ -212,9 +221,9 @@ function build_kernel() {
 # ============================
 BUILD_START=$(date +"%s")
 add_ksu
+check_bot
 check_tools
 install_dependencies
 clean
 setup_clang
 build_kernel
-BUILD_FINISH=$(date +"%s")
