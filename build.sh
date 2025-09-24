@@ -44,10 +44,10 @@ function add_ksu() {
 
 function check_bot() {
     if [[ -z "${CHAT_ID}" || -z "${BOT_TOKEN}" ]]; then
-        log "$red CHAT_ID and BOT_TOKEN are not set. Aborting... $nocol"
+        echo -e "$red CHAT_ID and BOT_TOKEN are not set. Aborting... $reset"
         exit 1
     else
-        log "$green Telegram credentials found. $nocol"
+        echo -e "$green Telegram credentials found. $reset"
     fi
 }
 
